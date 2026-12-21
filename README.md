@@ -48,3 +48,12 @@ npx netlify deploy --prod
 ## Related repos
 - **era-fleet**: the truck fleet system (truck QR page, fleet portal, fleet Apps Script).
 - **era-apps-scripts**: other Google Apps Script projects.
+
+## Credits
+
+Designed and built by **David Collins**, Emergency Response Associates, with **Claude** (Anthropic) as AI coding partner.
+
+- David Collins: idea, requirements, ERA procedures, testing in the field, and owner of the system.
+- Claude (Anthropic): code, setup and testing, working with David in Claude Code.
+
+Commits Claude helped write carry a `Co-Authored-By: Claude` line, so the history shows who did what.
