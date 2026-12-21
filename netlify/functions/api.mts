@@ -7,6 +7,11 @@ import { buildPdf, type AuthRecord } from "../../src/pdf.mts";
 const store = () => getStore({ name: "authorizations", consistency: "strong" });
 // Deleted records are moved here (not erased), so a mistaken delete can be undone.
 const bin = () => getStore({ name: "authorizations-deleted", consistency: "strong" });
+// Office settings, such as who the on-call manager is this week.
+const settingsStore = () => getStore({ name: "settings", consistency: "strong" });
+type Settings = { managerName?: string; managerEmail?: string; updatedAt?: string; updatedFromIp?: string };
+const getSettings = async () => ((await settingsStore().get("office", { type: "json" })) ?? {}) as Settings;
+const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "cache-control": "no-store" } });
 const bad = (msg: string, status = 400) => json({ error: msg }, status);
@@ -168,6 +173,31 @@ export default async (req: Request, context: Context) => {
       return json({ rows });
     }
 
+    // GET/POST /api/office/settings  (on-call manager who is emailed on each approval)
+    if (parts[0] === "office" && parts[1] === "settings") {
+      if (!officeOk(req)) return bad("Wrong passcode.", 401);
+      if (method === "GET") {
+        const s = await getSettings();
+        return json({ managerName: s.managerName ?? "", managerEmail: s.managerEmail ?? "", updatedAt: s.updatedAt });
+      }
+      if (method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const emails = clean(b.managerEmail, 400).split(/[,;\s]+/).filter(Boolean);
+        if (emails.length === 0) return bad("Enter at least one email address.");
+        if (emails.length > 5) return bad("Enter at most 5 email addresses.");
+        const badOne = emails.find((e) => !EMAIL_RE.test(e));
+        if (badOne) return bad(`"${badOne}" is not a valid email address.`);
+        const s: Settings = {
+          managerName: clean(b.managerName, 120) || undefined,
+          managerEmail: emails.join(", "),
+          updatedAt: new Date().toISOString(),
+          updatedFromIp: context.ip,
+        };
+        await settingsStore().setJSON("office", s);
+        return json({ ok: true, ...s });
+      }
+    }
+
     // POST /api/office/delete  { id }  -> moves the record to the recycle bin
     if (parts[0] === "office" && parts[1] === "delete" && method === "POST") {
       if (!officeOk(req)) return bad("Wrong passcode.", 401);
@@ -235,7 +265,9 @@ async function sendToSheet(rec: AuthRecord, origin: string) {
   const hook = Netlify.env.get("SHEET_WEBHOOK_URL");
   if (!hook || !rec.signed) return;
   const s = rec.signed;
+  const managerEmail = (await getSettings().catch(() => ({}) as Settings)).managerEmail ?? "";
   const payload = {
+    managerEmail,
     signedAt: formatTime(s.at),
     name: s.name,
     role: s.role,
