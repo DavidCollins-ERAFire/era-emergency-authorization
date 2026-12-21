@@ -1,0 +1,3 @@
+/a      /authorize.html  200
+/a/*    /authorize.html  200
+/office /office.html     200

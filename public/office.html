@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>ERA – Emergency Authorizations (Office)</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap wide">
+  <header class="brand"><img src="/logo.png" alt="Emergency Response Associates"></header>
+  <h1>Emergency service authorizations</h1>
+
+  <div class="card" id="login" style="max-width:420px">
+    <label for="pass">Office passcode</label>
+    <input id="pass" type="password" autocomplete="current-password">
+    <div id="loginErr" class="alert err hidden"></div>
+    <button id="loginBtn" type="button">View records</button>
+  </div>
+
+  <div id="list" class="hidden">
+    <div class="row" style="max-width:640px;align-items:end">
+      <div><label for="q">Search name, address, phone, email…</label><input id="q" type="text"></div>
+      <div style="flex:0 0 auto"><button class="secondary" id="refresh" type="button" style="width:auto">Refresh</button></div>
+    </div>
+    <div class="row" style="max-width:640px">
+      <button id="download" type="button">⬇ Download spreadsheet (.csv)</button>
+      <a class="btn secondary" href="https://docs.google.com/spreadsheets/d/1UM4kovwM4pswkcZ9HoHt2CC29ZOZ9nm3En-q1UB5iNM/edit" target="_blank" rel="noopener">Open live Google Sheet</a>
+    </div>
+    <p class="muted" id="count" style="margin-top:10px"></p>
+    <div style="overflow-x:auto;border:1px solid var(--line);border-radius:12px">
+      <table>
+        <thead><tr><th>Signed / created</th><th>Status</th><th>Customer</th><th>Contact</th><th>Location &amp; issue</th><th>Tech</th><th></th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let rows = [];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+
+async function load() {
+  const pass = sessionStorage.getItem("era_office_pass") || $("pass").value;
+  const res = await fetch("/api/office/list", { headers: { "x-office-passcode": pass }, cache: "no-store" });
+  const data = await res.json();
+  if (!res.ok) {
+    sessionStorage.removeItem("era_office_pass");
+    $("loginErr").textContent = data.error || "Could not load.";
+    $("loginErr").classList.remove("hidden");
+    $("login").classList.remove("hidden"); $("list").classList.add("hidden");
+    return;
+  }
+  sessionStorage.setItem("era_office_pass", pass);
+  rows = data.rows;
+  $("login").classList.add("hidden"); $("list").classList.remove("hidden");
+  render();
+}
+
+function render() {
+  const q = $("q").value.trim().toLowerCase();
+  const shown = rows.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
+  $("count").textContent = shown.length + " of " + rows.length + " records";
+  $("rows").innerHTML = shown.map((r) => `
+    <tr>
+      <td>${esc(fmt(r.signedAt || r.createdAt))}</td>
+      <td><span class="pill ${r.status}">${r.status === "signed" ? "Signed" : "Not signed"}</span></td>
+      <td><strong>${esc(r.name)}</strong><br><span class="muted">${esc([r.role, r.company, r.poNumber ? "PO " + r.poNumber : ""].filter(Boolean).join(" · "))}</span></td>
+      <td>${esc(r.phone)}<br>${esc(r.email)}</td>
+      <td>${esc(r.serviceAddress || r.location)}<br><span class="muted">${esc(r.issue)}</span></td>
+      <td>${esc(r.techName)}</td>
+      <td>${r.status === "signed" ? `<a href="/api/requests/${esc(r.id)}/pdf" target="_blank" rel="noopener">PDF</a>` : ""}</td>
+      <td><button type="button" class="secondary del" data-id="${esc(r.id)}" data-label="${esc(r.name || r.location || "this record")}" style="width:auto;margin:0;padding:6px 10px;font-size:0.8rem">Delete</button></td>
+    </tr>`).join("");
+  document.querySelectorAll(".del").forEach((b) => (b.onclick = () => del(b.dataset.id, b.dataset.label)));
+}
+
+async function del(id, label) {
+  if (!confirm("Delete the authorization for \"" + label + "\"?\n\nIt will be removed from this list and the download. (It is kept in a recycle bin and can be restored if needed. The Google Sheet is not changed.)")) return;
+  const res = await fetch("/api/office/delete", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-office-passcode": sessionStorage.getItem("era_office_pass") || "" },
+    body: JSON.stringify({ id }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return alert(data.error || "Could not delete.");
+  load();
+}
+
+$("loginBtn").onclick = load;
+$("pass").addEventListener("keydown", (e) => { if (e.key === "Enter") load(); });
+$("q").oninput = render;
+$("refresh").onclick = load;
+$("download").onclick = async () => {
+  const btn = $("download");
+  btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    const res = await fetch("/api/office/export", { headers: { "x-office-passcode": sessionStorage.getItem("era_office_pass") || "" }, cache: "no-store" });
+    if (!res.ok) throw new Error((await res.json()).error || "Download failed");
+    const blob = await res.blob();
+    const name = (res.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "ERA-Emergency-Authorizations.csv";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { alert(e.message); }
+  finally { btn.disabled = false; btn.textContent = "⬇ Download spreadsheet (.csv)"; }
+};
+if (sessionStorage.getItem("era_office_pass")) load();
+</script>
+</body>
+</html>

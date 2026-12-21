@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#9c2722">
+<title>ERA – Send Emergency Authorization</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="brand"><img src="/logo.png" alt="Emergency Response Associates"></header>
+
+  <!-- Step 1: create -->
+  <section id="create">
+    <h1>Send emergency authorization</h1>
+    <p class="muted">Fill in what you know (all optional), then send the link to the customer. They enter their own info and sign.</p>
+    <div class="card">
+      <label for="location">Service location <span class="opt">(optional)</span></label>
+      <input id="location" type="text" autocomplete="off" placeholder="e.g. 123 Main St, Philadelphia, PA">
+      <label for="issue">Issue <span class="opt">(optional)</span></label>
+      <textarea id="issue" placeholder="e.g. Fire alarm panel in trouble, horns sounding"></textarea>
+      <label for="techName">Your name <span class="opt">(remembered on this phone)</span></label>
+      <input id="techName" type="text" autocomplete="name" placeholder="e.g. Ethan Cao">
+      <div id="createErr" class="alert err hidden"></div>
+      <button id="createBtn" type="button">Create link</button>
+    </div>
+  </section>
+
+  <!-- Step 2: send + wait -->
+  <section id="sent" class="hidden">
+    <h1>Send this link to the customer</h1>
+    <div class="card">
+      <div class="linkbox" id="linkText"></div>
+      <div class="row">
+        <a class="btn" id="smsBtn" href="#">💬 Text it</a>
+        <a class="btn" id="emailBtn" href="#">✉️ Email it</a>
+      </div>
+      <div class="row">
+        <button class="secondary" id="shareBtn" type="button">Share…</button>
+        <button class="secondary" id="copyBtn" type="button">Copy link</button>
+      </div>
+    </div>
+
+    <div id="statusWaiting" class="status waiting">
+      <div class="spinner"></div>
+      <div>Waiting for customer to sign…<small>This updates on its own. Don't dispatch until it turns green.</small></div>
+    </div>
+    <div id="statusSigned" class="status signed hidden">
+      <div style="font-size:1.6rem">✅</div>
+      <div><span id="signedLine">Signed</span><small id="signedSub"></small></div>
+    </div>
+    <div id="signedActions" class="hidden">
+      <a class="btn" id="pdfBtn" href="#" target="_blank" rel="noopener">Open signed PDF (upload to Service Trade)</a>
+    </div>
+
+    <button class="secondary" id="newBtn" type="button">Start a new authorization</button>
+  </section>
+
+  <div class="card recent hidden" id="recentCard">
+    <h2>Your recent links</h2>
+    <div id="recentList"></div>
+  </div>
+
+  <footer>Emergency Response Associates · On-call authorization</footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const RECENT_KEY = "era_recent_v1";
+let current = null, pollTimer = null;
+
+$("techName").value = localStorage.getItem("era_tech_name") || "";
+
+function customerUrl(id) { return location.origin + "/a/" + id; }
+function message(url) {
+  return "Emergency Response Associates: please review and approve the emergency service charges before we dispatch a technician: " + url;
+}
+function fmt(iso) {
+  return new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function getRecent() { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } }
+function saveRecent(list) { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 10))); renderRecent(); }
+function renderRecent() {
+  const list = getRecent();
+  $("recentCard").classList.toggle("hidden", list.length === 0);
+  $("recentList").innerHTML = "";
+  for (const r of list) {
+    const div = document.createElement("div");
+    div.style.margin = "6px 0";
+    const a = document.createElement("a");
+    a.href = "#" + r.id;
+    a.textContent = fmt(r.createdAt) + " — " + (r.location || "No location entered");
+    a.onclick = (e) => { e.preventDefault(); show(r); };
+    div.appendChild(a);
+    $("recentList").appendChild(div);
+  }
+}
+
+async function create() {
+  $("createErr").classList.add("hidden");
+  $("createBtn").disabled = true;
+  $("createBtn").textContent = "Creating…";
+  const techName = $("techName").value.trim();
+  localStorage.setItem("era_tech_name", techName);
+  try {
+    const res = await fetch("/api/requests", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ location: $("location").value, issue: $("issue").value, techName }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not create link");
+    const rec = { id: data.id, createdAt: new Date().toISOString(), location: $("location").value.trim() };
+    saveRecent([rec, ...getRecent().filter((r) => r.id !== rec.id)]);
+    show(rec);
+  } catch (e) {
+    $("createErr").textContent = e.message + ". Check your signal and try again.";
+    $("createErr").classList.remove("hidden");
+  } finally {
+    $("createBtn").disabled = false;
+    $("createBtn").textContent = "Create link";
+  }
+}
+
+function show(rec) {
+  current = rec;
+  const url = customerUrl(rec.id);
+  const msg = message(url);
+  $("linkText").textContent = url;
+  $("smsBtn").href = "sms:?&body=" + encodeURIComponent(msg);
+  $("emailBtn").href = "mailto:?subject=" + encodeURIComponent("Emergency service authorization – Emergency Response Associates") +
+    "&body=" + encodeURIComponent(msg);
+  $("shareBtn").classList.toggle("hidden", !navigator.share);
+  $("pdfBtn").href = "/api/requests/" + rec.id + "/pdf";
+  setSigned(null);
+  $("create").classList.add("hidden");
+  $("sent").classList.remove("hidden");
+  window.scrollTo(0, 0);
+  poll();
+}
+
+function setSigned(s) {
+  const signed = !!s;
+  $("statusWaiting").classList.toggle("hidden", signed);
+  $("statusSigned").classList.toggle("hidden", !signed);
+  $("signedActions").classList.toggle("hidden", !signed);
+  if (signed) {
+    $("signedLine").textContent = "Signed by " + s.name;
+    $("signedSub").textContent = [s.role, s.company, "at " + fmt(s.signedAt)].filter(Boolean).join(" · ") + ". OK to dispatch.";
+  }
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if (!current) return;
+  const id = current.id;
+  try {
+    const res = await fetch("/api/requests/" + id + "/status", { cache: "no-store" });
+    const s = await res.json();
+    if (current && current.id === id && s.status === "signed") { setSigned(s); return; }
+  } catch {}
+  if (current && current.id === id) pollTimer = setTimeout(poll, document.hidden ? 8000 : 4000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && current) poll(); });
+
+$("createBtn").onclick = create;
+$("copyBtn").onclick = async () => {
+  try { await navigator.clipboard.writeText(customerUrl(current.id)); $("copyBtn").textContent = "Copied ✓"; }
+  catch { $("copyBtn").textContent = "Press and hold the link to copy"; }
+  setTimeout(() => ($("copyBtn").textContent = "Copy link"), 2500);
+};
+$("shareBtn").onclick = () => {
+  const url = customerUrl(current.id);
+  navigator.share({ title: "Emergency service authorization", text: message(url) }).catch(() => {});
+};
+$("newBtn").onclick = () => {
+  current = null; clearTimeout(pollTimer);
+  $("location").value = ""; $("issue").value = "";
+  $("sent").classList.add("hidden");
+  $("create").classList.remove("hidden");
+  window.scrollTo(0, 0);
+};
+renderRecent();
+</script>
+</body>
+</html>
