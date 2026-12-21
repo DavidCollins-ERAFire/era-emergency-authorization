@@ -40,3 +40,11 @@ npx netlify dev
 ```bash
 npx netlify deploy --prod
 ```
+
+## Printable QR code
+
+`print/` has the on-call QR code as a PDF (poster and stickers) and a PNG. It points customers and techs to the live site.
+
+## Related repos
+- **era-fleet**: the truck fleet system (truck QR page, fleet portal, fleet Apps Script).
+- **era-apps-scripts**: other Google Apps Script projects.
