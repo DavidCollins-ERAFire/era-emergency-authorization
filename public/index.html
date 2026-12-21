@@ -44,12 +44,17 @@
     </div>
 
     <div id="statusWaiting" class="status waiting">
-      <div class="spinner"></div>
+      <div class="icon">⚠️</div>
       <div>Waiting for customer to sign…<small>This updates on its own. Don't dispatch until it turns green.</small></div>
+      <div class="spinner" style="margin-left:auto"></div>
     </div>
     <div id="statusSigned" class="status signed hidden">
-      <div style="font-size:1.6rem">✅</div>
+      <div class="icon">✅</div>
       <div><span id="signedLine">Signed</span><small id="signedSub"></small></div>
+    </div>
+    <div id="statusDeclined" class="status declined hidden">
+      <div class="icon">🛑</div>
+      <div>Customer declined – do NOT dispatch<small id="declinedSub"></small></div>
     </div>
     <div id="signedActions" class="hidden">
       <a class="btn" id="pdfBtn" href="#" target="_blank" rel="noopener">Open signed PDF (upload to Service Trade)</a>
@@ -60,6 +65,7 @@
 
   <div class="card recent hidden" id="recentCard">
     <h2>Your recent links</h2>
+    <p class="legend">✅ Approved &nbsp; ⚠️ Waiting &nbsp; 🛑 Declined · Saved on this phone</p>
     <div id="recentList"></div>
   </div>
 
@@ -81,22 +87,54 @@ function fmt(iso) {
   return new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+const STATUS = {
+  signed:   { icon: "✅", label: "Approved" },
+  pending:  { icon: "⚠️", label: "Waiting" },
+  declined: { icon: "🛑", label: "Declined" },
+  missing:  { icon: "—",  label: "Removed" },
+};
 function getRecent() { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } }
-function saveRecent(list) { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 10))); renderRecent(); }
+function saveRecent(list) { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 25))); renderRecent(); }
 function renderRecent() {
   const list = getRecent();
   $("recentCard").classList.toggle("hidden", list.length === 0);
   $("recentList").innerHTML = "";
   for (const r of list) {
-    const div = document.createElement("div");
-    div.style.margin = "6px 0";
+    const st = STATUS[r.status] || STATUS.pending;
     const a = document.createElement("a");
+    a.className = "recent-row";
     a.href = "#" + r.id;
-    a.textContent = fmt(r.createdAt) + " — " + (r.location || "No location entered");
     a.onclick = (e) => { e.preventDefault(); show(r); };
-    div.appendChild(a);
-    $("recentList").appendChild(div);
+    const icon = document.createElement("span"); icon.className = "icon"; icon.textContent = st.icon;
+    const what = document.createElement("span"); what.className = "what";
+    const b = document.createElement("b"); b.textContent = r.location || "No location entered";
+    const sm = document.createElement("small"); sm.textContent = fmt(r.createdAt);
+    what.append(b, sm);
+    const tag = document.createElement("span"); tag.className = "tag " + (r.status || "pending"); tag.textContent = st.label;
+    a.append(icon, what, tag);
+    $("recentList").appendChild(a);
   }
+}
+function setRecentStatus(id, status) {
+  const list = getRecent();
+  const r = list.find((x) => x.id === id);
+  if (r && r.status !== status) { r.status = status; saveRecent(list); }
+}
+// Refresh the icons on the recent list from the server.
+let listTimer = null;
+async function refreshRecent() {
+  clearTimeout(listTimer);
+  const list = getRecent();
+  if (list.length) {
+    try {
+      const res = await fetch("/api/statuses?ids=" + list.map((r) => r.id).join(","), { cache: "no-store" });
+      const { statuses } = await res.json();
+      let changed = false;
+      for (const r of list) if (statuses[r.id] && r.status !== statuses[r.id]) { r.status = statuses[r.id]; changed = true; }
+      if (changed) saveRecent(list);
+    } catch {}
+  }
+  if (!document.hidden) listTimer = setTimeout(refreshRecent, 20000);
 }
 
 async function create() {
@@ -113,7 +151,7 @@ async function create() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Could not create link");
-    const rec = { id: data.id, createdAt: new Date().toISOString(), location: $("location").value.trim() };
+    const rec = { id: data.id, createdAt: new Date().toISOString(), location: $("location").value.trim(), status: "pending" };
     saveRecent([rec, ...getRecent().filter((r) => r.id !== rec.id)]);
     show(rec);
   } catch (e) {
@@ -143,13 +181,19 @@ function show(rec) {
 }
 
 function setSigned(s) {
-  const signed = !!s;
-  $("statusWaiting").classList.toggle("hidden", signed);
-  $("statusSigned").classList.toggle("hidden", !signed);
-  $("signedActions").classList.toggle("hidden", !signed);
-  if (signed) {
+  const status = s ? s.status : "pending";
+  $("statusWaiting").classList.toggle("hidden", status !== "pending");
+  $("statusSigned").classList.toggle("hidden", status !== "signed");
+  $("statusDeclined").classList.toggle("hidden", status !== "declined");
+  $("signedActions").classList.toggle("hidden", status !== "signed");
+  if (status === "signed") {
     $("signedLine").textContent = "Signed by " + s.name;
     $("signedSub").textContent = [s.role, s.company, "at " + fmt(s.signedAt)].filter(Boolean).join(" · ") + ". OK to dispatch.";
+  }
+  if (status === "declined") {
+    $("declinedSub").textContent = ["Declined" + (s.declinedName ? " by " + s.declinedName : "") + " at " + fmt(s.declinedAt),
+      s.declineReason ? "Reason: " + s.declineReason : ""].filter(Boolean).join(" · ") +
+      ". If they change their mind they can still approve with the same link; this will turn green.";
   }
 }
 
@@ -160,11 +204,19 @@ async function poll() {
   try {
     const res = await fetch("/api/requests/" + id + "/status", { cache: "no-store" });
     const s = await res.json();
-    if (current && current.id === id && s.status === "signed") { setSigned(s); return; }
+    if (current && current.id === id && res.ok) {
+      setRecentStatus(id, s.status);
+      if (s.status === "signed") { setSigned(s); return; }
+      setSigned(s.status === "declined" ? s : null);
+    }
   } catch {}
   if (current && current.id === id) pollTimer = setTimeout(poll, document.hidden ? 8000 : 4000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && current) poll(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (current) poll();
+  refreshRecent();
+});
 
 $("createBtn").onclick = create;
 $("copyBtn").onclick = async () => {
@@ -184,6 +236,7 @@ $("newBtn").onclick = () => {
   window.scrollTo(0, 0);
 };
 renderRecent();
+refreshRecent();
 </script>
 </body>
 </html>

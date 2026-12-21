@@ -78,6 +78,7 @@ button, .btn {
   margin-top: 10px;
 }
 button.secondary, .btn.secondary { background: #fff; color: var(--ink); border-color: #c4cad1; }
+button.danger { background: #b3261e; border-color: #b3261e; color: #fff; }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; }
@@ -101,6 +102,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 }
 .status.waiting { background: var(--warn-bg); color: var(--warn); }
 .status.signed { background: var(--ok-bg); color: var(--ok); }
+.status.declined { background: #fdecea; color: #8c1d18; }
+.status .icon { font-size: 1.6rem; line-height: 1; flex: none; }
 .status small { display: block; font-weight: 500; font-size: 0.9rem; }
 .spinner {
   width: 20px; height: 20px; border-radius: 50%; flex: none;
@@ -120,5 +123,21 @@ th { background: #f1f3f5; font-size: 0.8rem; text-transform: uppercase; letter-s
 .pill { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 0.78rem; font-weight: 700; }
 .pill.signed { background: var(--ok-bg); color: var(--ok); }
 .pill.pending { background: var(--warn-bg); color: var(--warn); }
+.pill.declined { background: #fdecea; color: #8c1d18; }
 .recent a { color: var(--ink); }
+.recent-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px solid var(--line);
+  text-decoration: none;
+}
+.recent-row:last-child { border-bottom: 0; }
+.recent-row .icon { font-size: 1.35rem; width: 1.6rem; text-align: center; flex: none; }
+.recent-row .what { flex: 1; min-width: 0; }
+.recent-row .what b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-row .what small { color: var(--muted); }
+.recent-row .tag { font-size: 0.78rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; flex: none; }
+.tag.signed { background: var(--ok-bg); color: var(--ok); }
+.tag.pending { background: var(--warn-bg); color: var(--warn); }
+.tag.declined { background: #fdecea; color: #8c1d18; }
+.tag.missing { background: #eceff2; color: var(--muted); }
+.legend { color: var(--muted); font-size: 0.82rem; margin: -4px 0 6px; }
 footer { margin-top: 24px; color: var(--muted); font-size: 0.8rem; text-align: center; }

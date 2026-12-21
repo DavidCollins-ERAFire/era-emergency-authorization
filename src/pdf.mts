@@ -4,11 +4,13 @@ import { formatTime } from "./terms.mts";
 
 export type AuthRecord = {
   id: string;
-  status: "pending" | "signed";
+  status: "pending" | "signed" | "declined";
   createdAt: string;
   techName?: string;
   location?: string;
   issue?: string;
+  // Kept even if the customer later changes their mind and approves.
+  declined?: { at: string; name?: string; reason?: string; ip?: string; userAgent?: string };
   signed?: {
     at: string;
     name: string;

@@ -66,9 +66,9 @@ function render() {
   $("count").textContent = shown.length + " of " + rows.length + " records";
   $("rows").innerHTML = shown.map((r) => `
     <tr>
-      <td>${esc(fmt(r.signedAt || r.createdAt))}</td>
-      <td><span class="pill ${r.status}">${r.status === "signed" ? "Signed" : "Not signed"}</span></td>
-      <td><strong>${esc(r.name)}</strong><br><span class="muted">${esc([r.role, r.company, r.poNumber ? "PO " + r.poNumber : ""].filter(Boolean).join(" · "))}</span></td>
+      <td>${esc(fmt(r.signedAt || r.declinedAt || r.createdAt))}</td>
+      <td><span class="pill ${esc(r.status)}">${r.status === "signed" ? "✅ Signed" : r.status === "declined" ? "🛑 Declined" : "⚠️ Waiting"}</span>${r.status === "declined" && r.declineReason ? `<br><span class="muted">${esc(r.declineReason)}</span>` : ""}</td>
+      <td><strong>${esc(r.name || r.declinedName)}</strong><br><span class="muted">${esc([r.role, r.company, r.poNumber ? "PO " + r.poNumber : ""].filter(Boolean).join(" · "))}</span></td>
       <td>${esc(r.phone)}<br>${esc(r.email)}</td>
       <td>${esc(r.serviceAddress || r.location)}<br><span class="muted">${esc(r.issue)}</span></td>
       <td>${esc(r.techName)}</td>

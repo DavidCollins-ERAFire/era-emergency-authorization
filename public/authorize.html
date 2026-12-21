@@ -88,7 +88,30 @@
     <div id="formErr" class="alert err hidden"></div>
     <button type="submit" id="submitBtn">Approve &amp; sign</button>
     <p class="muted" style="margin-top:10px" id="recordNote">For your records and ours, this approval is saved with your name, the date and time, and the network address of the device you sign from.</p>
+
+    <div id="declineArea" class="hidden">
+      <button type="button" class="secondary" id="declineOpen" style="margin-top:18px">I do not approve these charges</button>
+      <div class="card hidden" id="declineCard" style="margin-top:12px">
+        <h2>Decline service</h2>
+        <p class="muted" style="margin-top:0">If you decline, our technician will <b>not</b> be dispatched. You can change your mind later using this same link.</p>
+        <label for="decName">Your name <span class="opt">(optional)</span></label>
+        <input id="decName" type="text" autocomplete="name">
+        <label for="decReason">Reason <span class="opt">(optional)</span></label>
+        <input id="decReason" type="text" autocomplete="off" placeholder="e.g. will call back in the morning">
+        <div id="decErr" class="alert err hidden"></div>
+        <button type="button" class="danger" id="declineBtn">Decline – do not send a technician</button>
+        <button type="button" class="secondary" id="declineCancel">Go back</button>
+      </div>
+    </div>
   </form>
+
+  <!-- Declined -->
+  <section id="declined" class="hidden">
+    <h1>Service declined</h1>
+    <div class="alert err" id="declinedText"></div>
+    <p>Our technician will not be dispatched. If this was a mistake or you change your mind, you can still approve the service.</p>
+    <button type="button" id="approveInstead">Approve the service instead</button>
+  </section>
 
   <!-- Done -->
   <section id="done" class="hidden">
@@ -124,6 +147,13 @@ async function init() {
         return;
       }
       terms = data.terms;
+      if (data.status === "declined") {
+        hide("loading");
+        $("declinedText").textContent = "You declined this service on " + fmt(data.declinedAt) + ".";
+        show("declined");
+        $("approveInstead").onclick = () => { hide("declined"); render(data); };
+        return;
+      }
     } else {
       const res = await fetch("/api/terms", { cache: "no-store" });
       terms = await res.json();
@@ -171,10 +201,43 @@ function render(d) {
     $("submitBtn").disabled = blocked;
   };
 
+  if (id) show("declineArea");
   hide("loading");
   show("form");
   setupSig();
 }
+
+// ---- decline ----
+$("declineOpen").onclick = () => {
+  $("decName").value = $("decName").value || $("name").value.trim();
+  hide("declineOpen"); show("declineCard");
+  $("declineCard").scrollIntoView({ behavior: "smooth", block: "center" });
+};
+$("declineCancel").onclick = () => { hide("declineCard"); show("declineOpen"); };
+$("declineBtn").onclick = async () => {
+  hide("decErr");
+  $("declineBtn").disabled = true;
+  $("declineBtn").textContent = "Sending…";
+  try {
+    const res = await fetch("/api/requests/" + encodeURIComponent(id) + "/decline", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: $("decName").value.trim(), reason: $("decReason").value.trim() }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not send. Please try again.");
+    hide("form");
+    $("declinedText").textContent = "You declined this service on " + fmt(data.declinedAt) + ". Your technician has been notified.";
+    $("approveInstead").onclick = () => { hide("declined"); show("form"); hide("declineCard"); show("declineOpen"); window.scrollTo(0, 0); };
+    show("declined");
+    window.scrollTo(0, 0);
+  } catch (e) {
+    $("decErr").textContent = e.message; show("decErr");
+  } finally {
+    $("declineBtn").disabled = false;
+    $("declineBtn").textContent = "Decline – do not send a technician";
+  }
+};
 
 // ---- signature pad ----
 let sigDirty = false, ctx, canvas;

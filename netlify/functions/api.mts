@@ -52,6 +52,15 @@ export default async (req: Request, context: Context) => {
       return json({ id: rec.id });
     }
 
+    // GET /api/statuses?ids=a,b,c  (tech page: status icons for recent links)
+    if (parts[0] === "statuses" && method === "GET") {
+      const ids = (url.searchParams.get("ids") ?? "").split(",").filter((x) => ID_RE.test(x)).slice(0, 30);
+      const recs = await Promise.all(ids.map((x) => load(x)));
+      const statuses: Record<string, string> = {};
+      ids.forEach((x, i) => (statuses[x] = recs[i]?.status ?? "missing"));
+      return json({ statuses });
+    }
+
     if (parts[0] === "requests" && parts[1]) {
       const id = parts[1];
       const action = parts[2];
@@ -75,6 +84,7 @@ export default async (req: Request, context: Context) => {
           techName: rec.techName ?? "",
           signedAt: rec.signed?.at,
           signedName: rec.signed?.name,
+          declinedAt: rec.declined?.at,
           terms: termsPayload(),
           yourIp: context.ip ?? "",
         });
@@ -88,7 +98,26 @@ export default async (req: Request, context: Context) => {
           name: rec.signed?.name,
           role: rec.signed?.role,
           company: rec.signed?.company,
+          declinedAt: rec.declined?.at,
+          declinedName: rec.declined?.name,
+          declineReason: rec.declined?.reason,
         });
+      }
+
+      // POST /api/requests/:id/decline  (customer does not approve)
+      if (action === "decline" && method === "POST") {
+        if (rec.status === "signed") return bad("This authorization has already been approved.", 409);
+        const b = await req.json().catch(() => ({}));
+        rec.status = "declined";
+        rec.declined = {
+          at: new Date().toISOString(),
+          name: clean(b.name, 120) || undefined,
+          reason: clean(b.reason, 500) || undefined,
+          ip: context.ip,
+          userAgent: (req.headers.get("user-agent") ?? "").slice(0, 300),
+        };
+        await store().setJSON(rec.id, rec);
+        return json({ ok: true, declinedAt: rec.declined.at });
       }
 
       // POST /api/requests/:id/sign
@@ -131,7 +160,10 @@ export default async (req: Request, context: Context) => {
         phone: r.signed?.phone,
         email: r.signed?.email,
         serviceAddress: r.signed?.serviceAddress,
-        ip: r.signed?.ip,
+        ip: r.signed?.ip ?? r.declined?.ip,
+        declinedAt: r.declined?.at,
+        declinedName: r.declined?.name,
+        declineReason: r.declined?.reason,
       }));
       return json({ rows });
     }
@@ -154,11 +186,14 @@ export default async (req: Request, context: Context) => {
       const header = ["Status", "Signed At", "Customer Name", "Role", "Company / Property", "PO Number", "Phone", "Email",
         "Service Address", "Issue", "Technician", "Link Created", "IP Address", "Terms Version", "Authorization ID", "PDF Link"];
       const lines = (await loadAll()).map((r) => [
-        r.status === "signed" ? "Signed" : "Not signed",
+        r.status === "signed" ? "Signed"
+          : r.status === "declined"
+            ? `Declined ${formatTime(r.declined!.at)}` + (r.declined!.name ? ` by ${r.declined!.name}` : "") + (r.declined!.reason ? ` (reason: ${r.declined!.reason})` : "")
+            : "Waiting",
         r.signed ? formatTime(r.signed.at) : "",
         r.signed?.name, r.signed?.role, r.signed?.company, r.signed?.poNumber, r.signed?.phone, r.signed?.email,
         r.signed?.serviceAddress ?? r.location, r.issue, r.techName,
-        formatTime(r.createdAt), r.signed?.ip, r.signed?.terms.version, r.id,
+        formatTime(r.createdAt), r.signed?.ip ?? r.declined?.ip, r.signed?.terms.version, r.id,
         r.status === "signed" ? `${origin}/api/requests/${r.id}/pdf` : "",
       ]);
       const csv = "\uFEFF" + [header, ...lines].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
@@ -186,7 +221,7 @@ async function loadAll() {
   const recs = (await Promise.all(blobs.map((b) => s.get(b.key, { type: "json" })))) as (AuthRecord | null)[];
   return recs
     .filter((r): r is AuthRecord => !!r)
-    .sort((a, b) => (b.signed?.at ?? b.createdAt).localeCompare(a.signed?.at ?? a.createdAt));
+    .sort((a, b) => (b.signed?.at ?? b.declined?.at ?? b.createdAt).localeCompare(a.signed?.at ?? a.declined?.at ?? a.createdAt));
 }
 
 function csvCell(v: unknown) {
